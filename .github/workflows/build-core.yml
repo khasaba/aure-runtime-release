@@ -96,8 +96,8 @@ jobs:
           VERSION="${{ steps.vars.outputs.version }}"
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh schema "$VERSION" "$OUT")"
-          ASSET="${ASSET_LINE#asset=}"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh schema "$VERSION" "$OUT" | sed -n 's/^asset=//p' | tail -n1)"
+          if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           gh release upload "runtime-v${VERSION}" "$OUT/$ASSET" "$OUT/${ASSET}.sha256" \
             --repo "${{ github.repository }}" --clobber
           echo "Uploaded $ASSET to runtime-v${VERSION}"
@@ -148,8 +148,8 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-x64 "$OUT")"
-          ASSET="${ASSET_LINE#asset=}"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-x64 "$OUT" | sed -n \'s/^asset=//p\' | tail -n1)"
+          if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 
       - name: Upload to GitHub Release
@@ -208,8 +208,8 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-arm64 "$OUT")"
-          ASSET="${ASSET_LINE#asset=}"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-arm64 "$OUT" | sed -n \'s/^asset=//p\' | tail -n1)"
+          if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 
       - name: Upload to GitHub Release
@@ -271,8 +271,8 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" windows-x64 "$OUT")"
-          ASSET="${ASSET_LINE#asset=}"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" windows-x64 "$OUT" | sed -n \'s/^asset=//p\' | tail -n1)"
+          if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 
       - name: Upload to GitHub Release

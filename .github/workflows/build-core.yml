@@ -148,7 +148,7 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-x64 "$OUT" | sed -n \'s/^asset=//p\' | tail -n1)"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-x64 "$OUT" | sed -n 's/^asset=//p' | tail -n1)"
           if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 
@@ -208,7 +208,7 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-arm64 "$OUT" | sed -n \'s/^asset=//p\' | tail -n1)"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-arm64 "$OUT" | sed -n 's/^asset=//p' | tail -n1)"
           if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 
@@ -271,7 +271,7 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" windows-x64 "$OUT" | sed -n \'s/^asset=//p\' | tail -n1)"
+          ASSET="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" windows-x64 "$OUT" | sed -n 's/^asset=//p' | tail -n1)"
           if [ -z "$ASSET" ]; then echo "package-runtime.sh did not print asset=" >&2; exit 1; fi
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 

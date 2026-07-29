@@ -1,0 +1,283 @@
+# Build Core Runtime Release
+#
+# Build and publish aure-core (Rust runtime) prebuilt binaries.
+# Source lives in private GitLab (gitlab.igora.ai/ty/aure-core).
+# Artifacts are published to this public GitHub repository's Releases
+# (direct download, no token required).
+#
+# Flow: prepare-release creates the Release once; platform jobs upload assets.
+
+name: Build Core Runtime Release
+
+permissions:
+  contents: write
+
+on:
+  repository_dispatch:
+    types: [build-core-release]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Runtime version, e.g. 0.1.0 (tag = runtime-v<version>)"
+        required: true
+        type: string
+      ref:
+        description: "aure-core git ref/tag to build (optional, default branch HEAD)"
+        required: false
+        type: string
+      os:
+        description: "Target os-platform build"
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - macos-x64
+          - macos-arm64
+          - windows-x64
+
+env:
+  GITLAB_RUNTIME_REPO: "gitlab.igora.ai/ty/aure-core.git"
+
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.vars.outputs.version }}
+    steps:
+      - name: Resolve version
+        id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ github.event.client_payload.version }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure GitHub Release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.vars.outputs.version }}"
+          TAG="runtime-v${VERSION}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, reuse it."
+          else
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "Runtime v${VERSION}" \
+              --notes "aure-core runtime ${VERSION}. Prebuilt binaries per platform (tar.gz/zip + .sha256)." \
+              --target main
+          fi
+
+      - name: Resolve ref
+        id: ref
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ref=${{ github.event.inputs.ref }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.event.client_payload.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clone aure-core (schema source)
+        run: |
+          REPO_URL="https://${{ secrets.GITLAB_CORE_TOKEN_USER }}:${{ secrets.GITLAB_CORE_TOKEN_PASS }}@${{ env.GITLAB_RUNTIME_REPO }}"
+          REF="${{ steps.ref.outputs.ref }}"
+          git clone "$REPO_URL" source
+          if [ -n "$REF" ]; then
+            git -C source checkout --detach "$REF"
+          fi
+
+      - name: Package + upload protocol schema bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.vars.outputs.version }}"
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh schema "$VERSION" "$OUT")"
+          ASSET="${ASSET_LINE#asset=}"
+          gh release upload "runtime-v${VERSION}" "$OUT/$ASSET" "$OUT/${ASSET}.sha256" \
+            --repo "${{ github.repository }}" --clobber
+          echo "Uploaded $ASSET to runtime-v${VERSION}"
+
+  build-core-mac-x64:
+    needs: prepare-release
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && (github.event.inputs.os == 'all' || github.event.inputs.os == 'macos-x64')) ||
+        (github.event_name == 'repository_dispatch' && (github.event.client_payload.os == '' || github.event.client_payload.os == 'all' || github.event.client_payload.os == 'macos-x64'))
+      }}
+    runs-on: macos-15-intel
+    steps:
+      - name: Resolve inputs
+        id: vars
+        run: |
+          echo "version=${{ needs.prepare-release.outputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ref=${{ github.event.inputs.ref }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.event.client_payload.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clone aure-core from GitLab
+        run: |
+          REPO_URL="https://${{ secrets.GITLAB_CORE_TOKEN_USER }}:${{ secrets.GITLAB_CORE_TOKEN_PASS }}@${{ env.GITLAB_RUNTIME_REPO }}"
+          REF="${{ steps.vars.outputs.ref }}"
+          git clone "$REPO_URL" source
+          if [ -n "$REF" ]; then
+            git -C source checkout --detach "$REF"
+          fi
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust-core
+          key: ${{ runner.arch }}
+          cache-bin: "false"
+          workspaces: |
+            source -> target
+
+      - name: Build + package (mac x64)
+        id: pkg
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-x64 "$OUT")"
+          ASSET="${ASSET_LINE#asset=}"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          ASSET="${{ steps.pkg.outputs.asset }}"
+          gh release upload "runtime-v${{ steps.vars.outputs.version }}" \
+            "$OUT/$ASSET" "$OUT/${ASSET}.sha256" \
+            --repo "${{ github.repository }}" --clobber
+
+  build-core-mac-arm64:
+    needs: prepare-release
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && (github.event.inputs.os == 'all' || github.event.inputs.os == 'macos-arm64')) ||
+        (github.event_name == 'repository_dispatch' && (github.event.client_payload.os == '' || github.event.client_payload.os == 'all' || github.event.client_payload.os == 'macos-arm64'))
+      }}
+    runs-on: macos-latest
+    steps:
+      - name: Resolve inputs
+        id: vars
+        run: |
+          echo "version=${{ needs.prepare-release.outputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ref=${{ github.event.inputs.ref }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.event.client_payload.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clone aure-core from GitLab
+        run: |
+          REPO_URL="https://${{ secrets.GITLAB_CORE_TOKEN_USER }}:${{ secrets.GITLAB_CORE_TOKEN_PASS }}@${{ env.GITLAB_RUNTIME_REPO }}"
+          REF="${{ steps.vars.outputs.ref }}"
+          git clone "$REPO_URL" source
+          if [ -n "$REF" ]; then
+            git -C source checkout --detach "$REF"
+          fi
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust-core
+          key: ${{ runner.arch }}
+          cache-bin: "false"
+          workspaces: |
+            source -> target
+
+      - name: Build + package (mac arm64)
+        id: pkg
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" macos-arm64 "$OUT")"
+          ASSET="${ASSET_LINE#asset=}"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          ASSET="${{ steps.pkg.outputs.asset }}"
+          gh release upload "runtime-v${{ steps.vars.outputs.version }}" \
+            "$OUT/$ASSET" "$OUT/${ASSET}.sha256" \
+            --repo "${{ github.repository }}" --clobber
+
+  build-core-win:
+    needs: prepare-release
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && (github.event.inputs.os == 'all' || github.event.inputs.os == 'windows-x64')) ||
+        (github.event_name == 'repository_dispatch' && (github.event.client_payload.os == '' || github.event.client_payload.os == 'all' || github.event.client_payload.os == 'windows-x64'))
+      }}
+    runs-on: windows-latest
+    steps:
+      - name: Resolve inputs
+        id: vars
+        shell: bash
+        run: |
+          echo "version=${{ needs.prepare-release.outputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ref=${{ github.event.inputs.ref }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.event.client_payload.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clone aure-core from GitLab
+        shell: bash
+        run: |
+          REPO_URL="https://${{ secrets.GITLAB_CORE_TOKEN_USER }}:${{ secrets.GITLAB_CORE_TOKEN_PASS }}@${{ env.GITLAB_RUNTIME_REPO }}"
+          REF="${{ steps.vars.outputs.ref }}"
+          git clone "$REPO_URL" source
+          if [ -n "$REF" ]; then
+            git -C source checkout --detach "$REF"
+          fi
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust-core
+          key: ${{ runner.arch }}
+          cache-bin: "false"
+          workspaces: |
+            source -> target
+
+      - name: Build + package (win x64)
+        id: pkg
+        shell: bash
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          ASSET_LINE="$(bash source/scripts/ci/package-runtime.sh platform "${{ steps.vars.outputs.version }}" windows-x64 "$OUT")"
+          ASSET="${ASSET_LINE#asset=}"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          ASSET="${{ steps.pkg.outputs.asset }}"
+          gh release upload "runtime-v${{ steps.vars.outputs.version }}" \
+            "$OUT/$ASSET" "$OUT/${ASSET}.sha256" \
+            --repo "${{ github.repository }}" --clobber
